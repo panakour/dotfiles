@@ -9,6 +9,7 @@
     ./git.nix
     ./shell.nix
     ./herdr
+    ./pi
     ./nix-index.nix
     ./nix.nix
     ./ghostty.nix
