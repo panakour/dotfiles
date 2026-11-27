@@ -160,7 +160,7 @@ hotkey.bind(hyper, "'", centerLargeWindow)
 hotkey.bind(hyper, "\\", centerLargeWindow)
 
 hotkey.bind(hyper, "T", function()
-	hs.application.launchOrFocus("Ghostty")
+	hs.application.launchOrFocus("Rex")
 end)
 
 hotkey.bind(hyper, "B", function()
