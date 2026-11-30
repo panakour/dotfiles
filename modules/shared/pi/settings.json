@@ -1,6 +1,6 @@
 {
   "packages": [
-    "npm:pi-ask-user",
+    "npm:@juicesharp/rpiv-ask-user-question",
     "npm:pi-subagents"
   ]
 }
