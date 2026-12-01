@@ -20,7 +20,6 @@
     ./atuin.nix
     ./lazygit.nix
     ./lazydocker.nix
-    ./flameshot.nix
     ./mise.nix
   ];
 
