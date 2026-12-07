@@ -37,7 +37,7 @@
           deltag = "!f() { git tag -d \"$1\" && git push --delete origin \"$1\"; }; f";
           base = "!git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main";
           review = "!crit --base-branch \"$(git base)\"";
-          review-modified = "!f() { b=$(git base); files=$(git diff --name-only --diff-filter=M \"$b\"...HEAD); [ -n \"$files\" ] || { echo 'No modified files'; return 0; }; crit --base-branch \"$b\" $files; }; f";
+          review-modified = "!f() { b=$(git base); files=$(git diff --name-only --diff-filter=M \"$b\"...HEAD); [ -n \"$files\" ] || { echo 'No modified files'; return 0; }; crit --diff --base-branch \"$b\" $files; }; f";
           review-wip = "!crit --base-branch HEAD";
           review-pr = "!f() { crit --pr \"$@\"; }; f";
           review-range = "!f() { crit --range \"$1\"; }; f";
