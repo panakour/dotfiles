@@ -8,7 +8,6 @@
     ./direnv.nix
     ./git.nix
     ./shell.nix
-    ./herdr
     ./rex
     ./pi
     ./nix-index.nix

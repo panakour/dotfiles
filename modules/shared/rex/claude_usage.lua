@@ -1,4 +1,4 @@
--- Claude usage popup, port of the herdr prefix+u popup (command = "claude-usage").
+-- Claude usage popup.
 -- Opens a floating pane in the active window; claude-usage closes on any key.
 -- From the CLI: rex do claude_usage
 

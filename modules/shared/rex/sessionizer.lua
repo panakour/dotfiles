@@ -1,4 +1,4 @@
--- Project sessionizer, port of bins/bin/herdr-sessionizer.
+-- Project sessionizer.
 -- Pick a project directory, then switch to its session (creating it if needed).
 -- From the CLI: rex do sessionizer dir=/path/to/project
 

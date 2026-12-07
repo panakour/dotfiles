@@ -53,9 +53,6 @@
           # neovim
           e = "nvim";
           v = "nvim";
-
-          tm = "herdr";
-
         };
       };
 
