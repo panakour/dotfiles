@@ -12,5 +12,14 @@ else
 	sudo nixos-rebuild switch --flake .#pananix
 endif
 
-update:
+.PHONY: update
+update: update-nix update-mise
+
+.PHONY: update-nix
+update-nix:
 	nix flake update
+
+.PHONY: update-mise
+update-mise:
+	mise self-update --yes
+	mise upgrade
