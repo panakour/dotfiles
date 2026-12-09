@@ -62,7 +62,7 @@ in
           atuin = "latest";
           rust = {
             version = "latest";
-            components = "rust-analyzer";
+            components = "rust-analyzer,rust-src";
           };
           zig = "0.16.0";
           "github:karol-broda/snitch" = "latest";
