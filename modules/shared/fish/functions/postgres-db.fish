@@ -1,10 +1,9 @@
 function postgres-db -d "PostgreSQL database operations: create, drop, export, import, list, connect"
     set -l POSTGRES_USER postgres
     set -l POSTGRES_DB postgres
-    set -l requested_container
 
     function _postgres_container_id
-        docker ps -q --filter "name=postgres" --filter "name=postgresql" | head -n1
+        docker ps -q --filter "name=postgres"
     end
 
     function _check_container
@@ -12,6 +11,10 @@ function postgres-db -d "PostgreSQL database operations: create, drop, export, i
             set container_id (docker inspect --format '{{if .State.Running}}{{.Id}}{{end}}' "$argv[1]" 2>/dev/null)
         else
             set container_id (_postgres_container_id)
+            if test (count $container_id) -gt 1
+                echo "Error: Multiple PostgreSQL containers found. Select one with --container." >&2
+                return 1
+            end
         end
 
         if test -z "$container_id"
@@ -26,10 +29,12 @@ function postgres-db -d "PostgreSQL database operations: create, drop, export, i
     end
 
     function _show_usage
-        echo "Usage: postgres-db [--container <name-or-id>] <command> [options]"
+        echo "Usage: postgres-db [options] <command> [arguments]"
         echo ""
         echo "Options:"
         echo "  -c, --container <name-or-id> - Use a specific PostgreSQL container"
+        echo "  -r, --role <name>            - SET ROLE during import (default: configured user)"
+        echo "  --no-owner                   - Export without ownership statements"
         echo ""
         echo "Commands:"
         echo "  create <db_name>           - Create a new database"
@@ -45,21 +50,30 @@ function postgres-db -d "PostgreSQL database operations: create, drop, export, i
         echo "  postgres-db drop myapp"
         echo "  postgres-db export myapp"
         echo "  postgres-db --container pk-postgres-1 export myapp"
-        echo "  postgres-db import backup.sql myapp"
+        echo "  postgres-db export myapp --no-owner"
+        echo "  postgres-db import myapp.sql.gz myapp --role app"
         echo "  postgres-db list"
         echo "  postgres-db connect myapp"
         echo "  postgres-db exec 'SELECT version();'"
     end
 
-    if contains -- $argv[1] -c --container
-        if test (count $argv) -lt 2
-            echo "Error: Container name or ID required after '$argv[1]'"
-            _show_usage
+    # Collect every occurrence so conflicting targets cannot silently override each other.
+    argparse 'c/container=+' 'r/role=+' no-owner -- $argv; or return 1
+    if set -q _flag_container
+        if test (count $_flag_container) -ne 1; or string match -qr '^(-|[[:space:]]*$)' -- "$_flag_container"
+            echo "Error: Specify a single non-empty container name or ID." >&2
             return 1
         end
-
-        set requested_container $argv[2]
-        set argv $argv[3..-1]
+    end
+    if set -q _flag_role
+        if test "$argv[1]" != import; or test (count $_flag_role) -ne 1; or string match -qr '^(-|[[:space:]]*$)' -- "$_flag_role"
+            echo "Error: Specify a single non-empty --role for import only." >&2
+            return 1
+        end
+    end
+    if set -q _flag_no_owner; and test "$argv[1]" != export
+        echo "Error: --no-owner is only valid for export." >&2
+        return 1
     end
 
     if test (count $argv) -eq 0
@@ -75,7 +89,7 @@ function postgres-db -d "PostgreSQL database operations: create, drop, export, i
         return 1
     end
 
-    set container_id (_check_container "$requested_container")
+    set container_id (_check_container "$_flag_container")
     or return 1
 
     set -l configured_user (docker exec $container_id printenv POSTGRES_USER 2>/dev/null)
@@ -143,16 +157,25 @@ function postgres-db -d "PostgreSQL database operations: create, drop, export, i
                 set output_file "$db_name.sql.gz"
             end
 
-            echo "Exporting database '$db_name' to '$output_file'..."
-            docker exec $container_id pg_dump -U $POSTGRES_USER -d $db_name --clean --if-exists | gzip -c >$output_file
-            set dump_status $pipestatus[1]
-            set gzip_status $pipestatus[2]
+            if test -d "$output_file"
+                echo "Error: '$output_file' is a directory." >&2
+                return 1
+            end
 
-            if test $dump_status -eq 0 -a $gzip_status -eq 0
+            echo "Exporting database '$db_name' to '$output_file'..."
+            set -l dump_options --clean --if-exists
+            set -q _flag_no_owner; and set -a dump_options --no-owner
+            # Keep any previous backup intact until the whole pipeline succeeds.
+            set -l pending (mktemp "$output_file.tmp.XXXXXX"); or return 1
+            docker exec $container_id pg_dump -U $POSTGRES_USER -d $db_name $dump_options | gzip -c >"$pending"
+            set -l results $pipestatus
+
+            if test $results[1] -eq 0; and test $results[2] -eq 0; and mv -f -- "$pending" "$output_file"
                 echo "Database '$db_name' exported successfully to '$output_file'."
                 return 0
             else
-                echo "Failed to export database '$db_name'."
+                rm -f -- "$pending"
+                echo "Failed to export database '$db_name'." >&2
                 return 1
             end
 
@@ -171,23 +194,40 @@ function postgres-db -d "PostgreSQL database operations: create, drop, export, i
                 return 1
             end
 
-            # Create database if it doesn't exist
-            echo "Creating database '$db_name' if it doesn't exist..."
-            docker exec $container_id psql -U $POSTGRES_USER -d $POSTGRES_DB -c "CREATE DATABASE \"$db_name\";" 2>/dev/null
-
-            echo "Importing '$sql_file' into database '$db_name'..."
-
-            if string match -r '.*\\.gz$' -- $sql_file
-                gunzip -c $sql_file | docker exec -i $container_id psql -U $POSTGRES_USER -d $db_name
-                set unzip_status $pipestatus[1]
-                set psql_status $pipestatus[2]
+            # Finish reading before touching the database: psql can commit a valid
+            # SQL prefix if a pipe producer fails mid-stream.
+            set -l staged_sql (mktemp); or return 1
+            if string match -qr '\.gz$' -- "$sql_file"
+                gunzip -c <"$sql_file" >"$staged_sql"
             else
-                cat $sql_file | docker exec -i $container_id psql -U $POSTGRES_USER -d $db_name
-                set unzip_status 0
-                set psql_status $pipestatus[2]
+                cat <"$sql_file" >"$staged_sql"
+            end
+            if test $status -ne 0
+                rm -f -- "$staged_sql"
+                echo "Error: Could not read backup '$sql_file'." >&2
+                return 1
             end
 
-            if test $unzip_status -eq 0 -a $psql_status -eq 0
+            set -l restore_options -X -v ON_ERROR_STOP=1 -1
+            set -l owner ""
+            if set -q _flag_role
+                # SET ROLE also supports NOLOGIN owners.
+                set -l role (string replace -a '"' '""' -- "$_flag_role")
+                set -a restore_options -c "SET ROLE \"$role\";"
+                set owner " OWNER \"$role\""
+            end
+
+            echo "Creating database '$db_name' if it doesn't exist..."
+            set -l db_identifier (string replace -a '"' '""' -- "$db_name")
+            docker exec $container_id psql -X -U $POSTGRES_USER -d $POSTGRES_DB -c "CREATE DATABASE \"$db_identifier\"$owner;" 2>/dev/null
+
+            echo "Importing '$sql_file' into database '$db_name'..."
+            begin
+                # Unlink the private copy once stdin is open.
+                rm -f -- "$staged_sql"
+                docker exec -i $container_id psql -U $POSTGRES_USER -d $db_name $restore_options -f -
+            end <"$staged_sql"
+            if test $status -eq 0
                 echo "Database '$db_name' imported successfully from '$sql_file'."
                 return 0
             else
